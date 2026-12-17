@@ -7,6 +7,11 @@ on:
     tags:
       - "v*"
   pull_request:
+    paths-ignore:
+      - "README.md"
+      - "ACCEPTANCE.md"
+      - "CHANGELOG.md"
+      - "AGENTS.md"
   workflow_dispatch:
 
 permissions:
@@ -15,7 +20,7 @@ permissions:
 
 concurrency:
   group: "ci-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}"
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Optional repository/environment Actions variable: set IMAGE_NAME to pin a
