@@ -23,12 +23,39 @@ env:
   IMAGE_NAME: ${{ vars.IMAGE_NAME }}
 
 jobs:
+  prepare-go:
+    name: Resolve Go versions
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.versions.outputs.matrix }}
+      builder: ${{ steps.versions.outputs.builder }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve Go versions
+        id: versions
+        run: |
+          set -euo pipefail
+          minimum="$(awk '$1 == "go" { print $2; exit }' go.mod)"
+          builder="$(sed -n -E 's/^FROM[[:space:]]+docker\.io\/golang:([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]+AS[[:space:]]+builder[[:space:]]*$/\1/p' Dockerfile | head -n 1)"
+          for version in "$minimum" "$builder"; do
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::could not resolve Go version from go.mod/Dockerfile: '$version'" >&2
+              exit 1
+            fi
+          done
+          matrix="$(jq -cn --arg min "$minimum" --arg builder "$builder" '{"go-version": ([$min, $builder] | unique)}')"
+          printf 'builder=%s\n' "$builder" >> "$GITHUB_OUTPUT"
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: prepare-go
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix:
-        go-version: ['1.26.0', '1.27.5']
+      matrix: ${{ fromJSON(needs.prepare-go.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,6 +93,7 @@ jobs:
             -o bin/xtemp ./cmd/xtemp
 
   database-integration:
+    needs: prepare-go
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -102,7 +130,7 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: '1.27.5'
+          go-version: ${{ needs.prepare-go.outputs.builder }}
 
       - name: Repository contract tests against MySQL and PostgreSQL
         env:
