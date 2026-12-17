@@ -48,20 +48,21 @@ Every change reaches `main` through a pull request.
 3. Push the branch and open a PR against `main` (`gh pr create --base main
    --head <branch>`). CI must pass: `test` on the minimum and builder Go versions,
    `database-integration` against MySQL 8.4 and PostgreSQL 17, and both image
-   builds. A PR touching only README, ACCEPTANCE, CHANGELOG, AGENTS, CONTRIBUTING
-   or SECURITY runs no CI, because those paths are in the workflow's
-   `paths-ignore` list.
+   builds. A PR touching only README, ACCEPTANCE, CHANGELOG, AGENTS, CONTRIBUTING,
+   SECURITY or `.release-please-manifest.json` runs no CI, because those paths are
+   in the workflow's `paths-ignore` list. The release PR is therefore not
+   re-tested; the `main` push after merging it still runs the full workflow.
 4. Squash-merge the PR (`gh pr merge <n> --squash`) and delete the branch. `main`
    keeps one commit per change, and the PR title becomes the commit subject
    Release Please parses.
-5. Release Please opens a `chore(main): release X.Y.Z` PR. A maintainer approves
-   its first workflow run and merges it, which creates the tag, the GitHub Release
-   and the multi-arch Docker image.
+5. Release Please opens a `chore(main): release X.Y.Z` PR. Review and merge it;
+   this creates the tag, the GitHub Release and the multi-arch Docker image.
 
 Releases are automated with Release Please from Conventional Commits (`feat` bumps
 minor, `fix` bumps patch, breaking changes bump major). Review the generated release
-PR (it updates `CHANGELOG.md`). Do not bump versions, edit released CHANGELOG
-sections or create release tags by hand.
+PR (it updates `CHANGELOG.md` and `.release-please-manifest.json`). Do not bump
+versions, edit released CHANGELOG sections or create release tags by hand;
+manually pushed tags do not publish images.
 
 Commit messages and PR text are English and describe the change and how it was
 verified.

@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - main
-    tags:
-      - "v*"
   pull_request:
     paths-ignore:
       - "README.md"
@@ -14,11 +12,11 @@ on:
       - "AGENTS.md"
       - "CONTRIBUTING.md"
       - "SECURITY.md"
+      - ".release-please-manifest.json"
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: "ci-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}"
@@ -91,9 +89,6 @@ jobs:
         run: |
           set -euo pipefail
           version="dev-${GITHUB_SHA::7}"
-          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
-            version="${GITHUB_REF_NAME}"
-          fi
           build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           CGO_ENABLED=0 go build -trimpath \
             -ldflags="-s -w -X github.com/moechs/xtemp/internal/version.Version=${version} -X github.com/moechs/xtemp/internal/version.Commit=${GITHUB_SHA::7} -X github.com/moechs/xtemp/internal/version.BuildDate=${build_date}" \
@@ -194,9 +189,6 @@ jobs:
           publish=false
           if [[ "${RELEASE_CREATED:-}" == "true" ]]; then
             version="${RELEASE_TAG}"
-            publish=true
-          elif [[ "${GITHUB_EVENT_NAME:-}" == "push" && "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" == v* ]]; then
-            version="${GITHUB_REF_NAME}"
             publish=true
           else
             version="dev-${GITHUB_SHA::7}"
@@ -312,7 +304,7 @@ jobs:
   manifest:
     name: Create multi-arch manifest
     needs: [release-please, docker]
-    if: ${{ always() && !cancelled() && needs.docker.result == 'success' && github.event.repository.fork == false && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'push' && github.ref_type == 'tag')) }}
+    if: ${{ always() && !cancelled() && needs.docker.result == 'success' && github.event.repository.fork == false && needs.release-please.outputs.release_created == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -346,8 +338,6 @@ jobs:
           set -euo pipefail
           if [[ "${RELEASE_CREATED:-}" == "true" ]]; then
             tag="${RELEASE_TAG}"
-          elif [[ "${GITHUB_EVENT_NAME:-}" == "push" && "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
-            tag="${GITHUB_REF_NAME}"
           else
             echo "::error::no release tag available" >&2
             exit 1
