@@ -30,5 +30,6 @@ and CHANGELOG.md for release history.
 - SQL must work on SQLite, MySQL and PostgreSQL; schema changes update all three migration directories and MySQL migrations must remain idempotent/resumable. Filename matching is exact, including MySQL `utf8mb4_bin`.
 - Runtime `/config/settings` are memory-only and reset on restart. Frontend follows server config instead of hardcoding limits.
 - Preserve upstream env aliases documented in README; update README.md and ACCEPTANCE.md when HTTP, CLI or environment behavior changes.
+- Dependabot updates Go modules, pinned GitHub Actions and Docker base images weekly with `chore(deps)` commits. Review major updates manually; the Go minimum version remains manual and must stay in sync with `go.mod` and docs.
 - Keep changes minimal; add behavior tests for fixes and behavior changes. Use Conventional Commits in English; do not push commits or tags unless asked.
 - Releases are automated with Release Please from Conventional Commits (`feat` bumps minor, `fix` bumps patch, breaking changes bump major). Merge changes into `main`, review the generated release PR (it updates `CHANGELOG.md`), and merge that PR to create the tag, GitHub Release and Docker image. Do not bump versions, edit released CHANGELOG sections or create release tags by hand.
