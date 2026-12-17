@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [5.1.1](https://github.com/moechs/xtemp/compare/v5.1.0...v5.1.1) (2026-12-17)
+
+
+### Continuous Integration
+
+* unify docker image tags and allow manual republish ([#11](https://github.com/moechs/xtemp/issues/11)) ([a1d32b1](https://github.com/moechs/xtemp/commit/a1d32b14e8882d4b75dda632eb552857895363f4))
+
 ## [5.1.0](https://github.com/moechs/xtemp/compare/v5.0.0...v5.1.0) (2026-12-17)
 
 
