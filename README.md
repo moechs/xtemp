@@ -44,8 +44,20 @@ scratch. The original MIT license and copyright notice
 ### Web interface
 
 Open the service URL, click **I Understand and Agree** to acknowledge the
-terms, select a file and upload. Web uploads use `POST /upload` (keep semantics)
-and expose download, copy-link and delete actions plus the expiry time.
+terms, then drop a file onto the upload area or click it to pick one. Web uploads
+use `POST /upload` (keep semantics).
+
+- The interface is bilingual (English and Chinese). The language follows the
+  browser preference, and the switch in the header overrides it for later visits.
+- The upload button reads **Choose File** until a file is selected, then
+  **Start Upload**, so it never opens an error for a missing selection.
+- Progress is shown in three phases: transfer, server-side processing and the
+  final result. A failed upload reports the reason in the interface language and
+  offers a retry button; a `503` retry button counts down the `Retry-After` value.
+  Retries are never automatic.
+- The result view shows the filename, the uploaded size, the expiry time in the
+  reader's locale, a QR code, and download, copy-link and delete actions. Deleting
+  asks for confirmation in a dialog; **Return to Home** starts another upload.
 
 ### Command line
 
@@ -151,6 +163,30 @@ All JSON responses include `code` and `message`. `code` is `0` for successful
 responses; on errors it is the non-zero HTTP status code and `message` contains
 the error description.
 
+### HTTP endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `PUT` | `/{filename}` | One-time upload |
+| `PUT` | `/upload/{filename}`, `/keep/{filename}` | Keep upload |
+| `POST` | `/`, `/upload`, `/keep` | Multipart upload (once, keep, keep) |
+| `GET` | `/{share_id}/{filename}` | Download, with `Range`, `If-None-Match` and `HEAD` |
+| `DELETE` | `/{share_id}/{filename}` | Logical delete |
+| `GET` | `/qr/{share_id}/{filename}` | QR code PNG for an active share |
+| `GET` | `/` | Embedded web UI |
+| `GET` | `/static/{name}` | Embedded CSS, JavaScript and icons |
+| `GET` | `/favicon.ico` | Empty `204`, so browsers stop requesting an icon |
+| `GET` | `/healthz` | Liveness; `200` while the process serves requests |
+| `GET` | `/readyz` | Readiness; `200` when the database and storage respond, else `503` |
+| `GET` | `/config/max_upload_size` | Public upload size limit used by the web UI |
+| `GET` | `/config/retention_policy` | Public retention, storage and presign summary |
+| `GET` | `/config/settings` | Admin settings (bearer password) |
+| `PATCH` | `/config/settings` | Admin settings update (bearer password) |
+
+`/healthz` answers without touching the database or storage, so it is safe as a
+container liveness probe. `/readyz` pings both with a two-second timeout and is
+the right target for a readiness probe or load balancer.
+
 ## Security model
 
 - Anonymous by design: whoever holds a share URL can download it and can
@@ -170,6 +206,13 @@ the error description.
   Header chains are resolved right-to-left while skipping trusted proxy addresses;
   `XTEMP_TRUSTED_PROXIES` defaults to loopback only (`127.0.0.1`, `::1`); keep
   it limited to the actual reverse proxy addresses (or CIDRs).
+- Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options:
+  DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(),
+  microphone=(), geolocation=()` and a Content Security Policy that allows only
+  same-origin scripts and styles (`default-src 'self'; script-src 'self';
+  style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none';
+  frame-ancestors 'none'`). The embedded UI therefore ships no inline scripts,
+  inline styles or third-party assets.
 - The admin configuration API is disabled unless `XTEMP_CONFIG_API_PASSWORD` is
   set and requires `Authorization: Bearer <password>`.
 
@@ -181,9 +224,10 @@ names use the `XTEMP_` prefix; legacy unprefixed aliases (`PORT`,
 `S3_PRESIGN_EXPIRY_SECONDS`, `S3_PROXY_DOWNLOAD`, `S3_FORCE_PATH_STYLE`) are
 still accepted when the corresponding `XTEMP_` variable is unset. Invalid values
 fail at startup. `XTEMP_PORT` sets the listen port and `XTEMP_HOST` restricts
-the bind address. Upload size, retention, cleanup interval
-and presign expiry settings are bounded to avoid overflow and unreasonable
-runtime values. Filenames are limited to 255 UTF-8 bytes and reject control,
+the bind address. Upload size is limited to 1 byte–1 TiB, retention to 1
+second–10 years and the cleanup interval to 1 second–365 days; presign expiry is
+limited to 60–604800 seconds. Out-of-range values fail at startup instead of
+being clamped. Filenames are limited to 255 UTF-8 bytes and reject control,
 format and bidirectional control characters. Stored User-Agent values are
 cleaned to valid UTF-8 without control characters and truncated to 512 runes.
 
@@ -389,7 +433,7 @@ docker run --rm docker.io/moechs/xtemp:latest version
 ### Docker (published image)
 
 The project publishes multi-architecture images under
-`docker.io/moechs/xtemp`:
+`docker.io/moechs/xtemp` (see [Image tags](#image-tags) for the tag scheme):
 
 ```sh
 docker pull docker.io/moechs/xtemp:latest
@@ -431,10 +475,12 @@ R2 deployments can use `XTEMP_STORAGE_TYPE=r2` with `XTEMP_R2_ACCOUNT_ID`,
 `XTEMP_R2_ACCESS_KEY_ID`, `XTEMP_R2_SECRET_ACCESS_KEY` and
 `XTEMP_R2_BUCKET_NAME`.
 
-### Container images
+### Image tags
 
-Published multi-architecture images (`linux/amd64` and `linux/arm64`) are
-available at **`docker.io/moechs/xtemp`**.
+Images are published for `linux/amd64` and `linux/arm64`. Each release pushes
+three tags to `docker.io/moechs/xtemp`: the full version (`v5.1.0`), the
+`<major>.<minor>` line (`5.1`) and `latest`. Pin a full version in production;
+`latest` moves on every release.
 
 ## Development
 
@@ -459,9 +505,11 @@ make clean          # remove build and coverage artifacts
 MySQL/PostgreSQL databases; point `XTEMP_TEST_MYSQL_DSN` and
 `XTEMP_TEST_POSTGRES_DSN` at disposable test databases only.
 
-Contributor and AI agent working conventions live in
-[AGENTS.md](AGENTS.md); release history is tracked in
-[CHANGELOG.md](CHANGELOG.md). Version bumps, release notes, tags and Docker
+Contributions are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) covers the setup,
+the pull request flow and the code conventions. [AGENTS.md](AGENTS.md) records
+the same conventions for automated contributors, and [SECURITY.md](SECURITY.md)
+explains how to report a vulnerability privately. Release history is tracked in
+[CHANGELOG.md](CHANGELOG.md); version bumps, release notes, tags and Docker
 publishing are automated from Conventional Commits via Release Please.
 
 `make release` uses `CGO_ENABLED=0`, `-trimpath`, `-tags="netgo,osusergo"` and
