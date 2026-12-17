@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [5.1.0](https://github.com/moechs/xtemp/compare/v5.0.0...v5.1.0) (2026-12-17)
+
+
+### Features
+
+* **web:** overhaul upload and delete feedback in the web UI ([71c541c](https://github.com/moechs/xtemp/commit/71c541cebdb3b5d8b6f48c2728b2723d56022be1))
+
 ## [5.0.0] - 2026-12-17
 
 Initial rewrite release of XTemp File Hub, a fork of
