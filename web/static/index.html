@@ -17,7 +17,7 @@
       </div>
     </header>
 
-    <section class="card section-visible" id="acceptanceSection">
+    <section class="card section-visible" id="acceptanceSection" tabindex="-1">
       <h2 class="section-title" data-i18n="termsTitle">Terms of Service Acceptance</h2>
       <div class="terms">
         <p class="terms-intro" data-i18n="termsIntro">Important Notice:</p>
@@ -56,23 +56,28 @@
         <input type="file" id="fileInput" class="hidden-input">
       </div>
       <div class="error-box hidden" id="sizeError" role="alert"></div>
-      <button id="uploadButton" class="btn btn-primary btn-upload" type="button" data-i18n="startUpload">Start Upload</button>
+      <button id="uploadButton" class="btn btn-primary btn-upload" type="button" data-i18n="chooseFile">Choose File</button>
     </section>
 
     <section class="card hidden" id="progressContainer">
-      <div class="progress-circle">
+      <div class="progress-circle" id="progressCircle" tabindex="-1" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%" data-i18n-aria-label="uploadProgressLabel" aria-label="Upload progress">
         <svg viewBox="0 0 200 200" aria-hidden="true">
           <circle cx="100" cy="100" r="94" class="progress-background"></circle>
           <circle cx="100" cy="100" r="94" class="progress-bar" id="progressBar"></circle>
         </svg>
         <div class="progress-text" id="progressText">0%</div>
       </div>
-      <div class="progress-info"><span data-i18n="transferSpeed">Transfer Speed:</span> <span class="speed-info" id="speedInfo">0 KB/s</span></div>
-      <button id="cancelUploadButton" class="btn btn-danger-outline btn-upload" type="button" data-i18n="cancelUpload">Cancel Upload</button>
+      <p class="progress-status hidden" id="progressStatus" role="status"></p>
+      <div class="progress-info" id="speedRow"><span data-i18n="transferSpeed">Transfer Speed:</span> <span class="speed-info" id="speedInfo">0 KB/s</span></div>
+      <div class="progress-actions">
+        <button id="cancelUploadButton" class="btn btn-danger-outline btn-upload" type="button" data-i18n="cancelUpload">Cancel Upload</button>
+        <button id="retryUploadButton" class="btn btn-primary btn-upload hidden" type="button" data-i18n="retryUpload">Retry Upload</button>
+      </div>
     </section>
 
     <section class="card hidden" id="resultContainer">
-      <div class="filename" id="resultFilename"></div>
+      <div class="filename" id="resultFilename" tabindex="-1"></div>
+      <p class="result-meta hidden" id="resultSize"></p>
       <p class="result-meta hidden" id="resultExpiry"></p>
       <div class="result-qr hidden" id="qrPanel">
         <img id="qrImage" class="qr-image" alt="QR code" data-i18n-alt="qrAlt" width="176" height="176">
@@ -95,6 +100,15 @@
       </p>
     </footer>
   </main>
+
+  <dialog class="confirm-dialog" id="deleteDialog" aria-labelledby="deleteDialogTitle" aria-describedby="deleteDialogDesc">
+    <h2 class="dialog-title" id="deleteDialogTitle" data-i18n="deleteDialogTitle">Delete file?</h2>
+    <p class="dialog-desc" id="deleteDialogDesc" data-i18n="deleteDialogDesc">The share link stops working immediately. This cannot be undone.</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-secondary" id="deleteDialogCancel" data-i18n="deleteDialogCancel">Cancel</button>
+      <button type="button" class="btn btn-danger" id="deleteDialogConfirm" data-i18n="deleteDialogConfirm">Delete</button>
+    </div>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>

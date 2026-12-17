@@ -31,10 +31,18 @@
       curlOnceDesc: 'Upload once: the link becomes invalid after the first download.',
       curlKeepDesc: 'Keep for one day: uploads are kept for about 24 hours (subject to the server retention policy).',
       removeFile: 'Remove File',
+      chooseFile: 'Choose File',
       startUpload: 'Start Upload',
       uploading: 'Uploading...',
       cancelUpload: 'Cancel Upload',
-      uploadTimeout: 'Upload timed out.',
+      uploadTimeout: 'Upload timed out. The server stopped receiving data.',
+      uploadProgressLabel: 'Upload progress',
+      processingUpload: 'Processing on server...',
+      uploadInterrupted: 'Upload interrupted. You can retry with the same file.',
+      retryUpload: 'Retry Upload',
+      retryIn: 'Retry in {seconds}s',
+      discardUpload: 'Discard',
+      serverBusy: 'The server is handling too many uploads. Please retry in a moment.',
       transferSpeed: 'Transfer Speed:',
       downloadButton: 'Download File',
       copyLinkButton: 'Copy Link',
@@ -51,8 +59,9 @@
       fileTooLarge: 'File size exceeds limit ({size} > {max})',
       fileTooLargeToast: 'File size exceeds the limit.',
       responseFormatError: 'Server response format error.',
-      uploadFailedStatus: 'Upload failed, status {status}',
-      networkError: 'Network connection error or upload interrupted.',
+      httpStatusError: 'Request failed (status {status}).',
+      fileNotFound: 'The file no longer exists or was already deleted.',
+      networkError: 'Network request failed. Check your connection and try again.',
       noValidLink: 'Server did not return a valid download link.',
       uploadSuccess: 'File uploaded successfully!',
       uploadFailed: 'Upload failed.',
@@ -65,8 +74,10 @@
       linkCopied: 'Download link copied to clipboard.',
       copyFailed: 'Copy failed; please copy manually.',
       deleteConfirm: 'Delete this share? This cannot be undone.',
-      deleteFailedStatus: 'Delete failed ({status})',
-      deleteFailed: 'Delete failed: {message}',
+      deleteDialogTitle: 'Delete file?',
+      deleteDialogDesc: 'The share link stops working immediately and the file cannot be recovered.',
+      deleteDialogCancel: 'Cancel',
+      deleteDialogConfirm: 'Delete',
       deleteSuccess: 'File deleted successfully.',
       fileRemoved: 'File removed from queue.',
       termsAccepted: 'Terms accepted. Service activated.',
@@ -90,10 +101,18 @@
       curlOnceDesc: '单次上传：文件在首次下载后链接即失效。',
       curlKeepDesc: '临时保存一天：文件默认保留约 24 小时（以服务端保留策略为准）。',
       removeFile: '移除文件',
+      chooseFile: '选择文件',
       startUpload: '开始上传',
       uploading: '上传中...',
       cancelUpload: '取消上传',
-      uploadTimeout: '上传超时。',
+      uploadTimeout: '上传超时，服务器已停止接收数据。',
+      uploadProgressLabel: '上传进度',
+      processingUpload: '服务器处理中...',
+      uploadInterrupted: '上传已中断，可使用同一文件重试。',
+      retryUpload: '重试上传',
+      retryIn: '{seconds} 秒后可重试',
+      discardUpload: '放弃上传',
+      serverBusy: '服务器当前上传任务过多，请稍后重试。',
       transferSpeed: '传输速度：',
       downloadButton: '下载文件',
       copyLinkButton: '复制链接',
@@ -110,8 +129,9 @@
       fileTooLarge: '文件大小超出限制（{size} > {max}）',
       fileTooLargeToast: '文件大小超出限制。',
       responseFormatError: '服务器响应格式错误。',
-      uploadFailedStatus: '上传失败，状态码 {status}',
-      networkError: '网络连接错误或上传已中断。',
+      httpStatusError: '请求失败（状态码 {status}）。',
+      fileNotFound: '文件不存在或已被删除。',
+      networkError: '网络请求失败，请检查网络连接后重试。',
       noValidLink: '服务器未返回有效的下载链接。',
       uploadSuccess: '文件上传成功！',
       uploadFailed: '上传失败。',
@@ -124,8 +144,10 @@
       linkCopied: '下载链接已复制到剪贴板。',
       copyFailed: '复制失败，请手动复制。',
       deleteConfirm: '确认删除此分享？此操作无法撤销。',
-      deleteFailedStatus: '删除失败（{status}）',
-      deleteFailed: '删除失败：{message}',
+      deleteDialogTitle: '确认删除文件？',
+      deleteDialogDesc: '删除后分享链接立即失效，文件无法恢复。',
+      deleteDialogCancel: '取消',
+      deleteDialogConfirm: '删除',
       deleteSuccess: '文件删除成功。',
       fileRemoved: '已从待上传队列移除文件。',
       termsAccepted: '已同意服务条款，服务已激活。',
@@ -228,13 +250,22 @@
         name: state.resultFilename || t('uploadedFile'),
       });
     }
-    if (state.resultExpiresAt) {
-      el.resultExpiry.textContent = t('linkExpiresAt', { expires: state.resultExpiresAt });
+    if (state.resultSize > 0) {
+      el.resultSize.textContent = t('selectedFileSize', { size: formatFileSize(state.resultSize) });
     }
-    if (el.uploadButton.disabled) {
-      el.uploadButton.textContent = t('uploading');
-    } else {
-      el.uploadButton.textContent = t('startUpload');
+    if (state.resultExpiresAt) {
+      el.resultExpiry.textContent = t('linkExpiresAt', { expires: formatTimestamp(state.resultExpiresAt) });
+    }
+    syncUploadButton();
+    if (state.phase === 'processing') {
+      el.progressStatus.textContent = t('processingUpload');
+      el.progressCircle.setAttribute('aria-valuetext', t('processingUpload'));
+    }
+    if (!el.retryUploadButton.classList.contains('hidden') && !state.retryTimer) {
+      el.retryUploadButton.textContent = t('retryUpload');
+    }
+    if (state.phase === 'failed') {
+      el.cancelUploadButton.textContent = t('discardUpload');
     }
   }
 
@@ -260,12 +291,17 @@
     fileInput: document.getElementById('fileInput'),
     uploadButton: document.getElementById('uploadButton'),
     progressContainer: document.getElementById('progressContainer'),
+    progressCircle: document.getElementById('progressCircle'),
     progressBar: document.getElementById('progressBar'),
     progressText: document.getElementById('progressText'),
+    progressStatus: document.getElementById('progressStatus'),
     cancelUploadButton: document.getElementById('cancelUploadButton'),
+    retryUploadButton: document.getElementById('retryUploadButton'),
+    speedRow: document.getElementById('speedRow'),
     speedInfo: document.getElementById('speedInfo'),
     resultContainer: document.getElementById('resultContainer'),
     resultFilename: document.getElementById('resultFilename'),
+    resultSize: document.getElementById('resultSize'),
     resultExpiry: document.getElementById('resultExpiry'),
     qrPanel: document.getElementById('qrPanel'),
     qrImage: document.getElementById('qrImage'),
@@ -284,6 +320,9 @@
     maxSizeMessage: document.getElementById('maxSizeMessage'),
     serverYear: document.getElementById('serverYear'),
     retentionPolicyMessage: document.getElementById('retentionPolicyMessage'),
+    deleteDialog: document.getElementById('deleteDialog'),
+    deleteDialogCancel: document.getElementById('deleteDialogCancel'),
+    deleteDialogConfirm: document.getElementById('deleteDialogConfirm'),
   };
 
   const state = {
@@ -296,6 +335,7 @@
     lastSizeErrorFile: null,
     resultVisible: false,
     resultFilename: '',
+    resultSize: 0,
     resultExpiresAt: '',
     qrUrl: null,
     uploadStartTime: 0,
@@ -305,7 +345,25 @@
     isAuthenticated: false,
     currentSection: null,
     xhr: null,
+    phase: 'idle',
+    retryTimer: null,
+    dialogResolver: null,
   };
+
+  function fileTooLargeMessage() {
+    if (state.selectedFile && state.maxFileSize > 0) {
+      return t('fileTooLarge', {
+        size: formatFileSize(state.selectedFile.size),
+        max: formatFileSize(state.maxFileSize),
+      });
+    }
+    return t('fileTooLargeToast');
+  }
+
+  function httpErrorMessage(status) {
+    if (status === 404) return t('fileNotFound');
+    return t('httpStatusError', { status });
+  }
 
   function showToast(message, type) {
     el.toast.className = 'toast';
@@ -319,7 +377,7 @@
     }, TOAST_DURATION);
   }
 
-  function showSection(section) {
+  function showSection(section, focusTarget) {
     [el.acceptanceSection, el.uploadSection, el.progressContainer, el.resultContainer].forEach((s) => {
       if (!s) return;
       if (s === section) {
@@ -332,6 +390,9 @@
       }
     });
     state.currentSection = section;
+    if (focusTarget && typeof focusTarget.focus === 'function') {
+      focusTarget.focus({ preventScroll: true });
+    }
   }
 
   function formatFileSize(bytes) {
@@ -340,6 +401,17 @@
     const k = 1024;
     const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
     return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${units[i]}`;
+  }
+
+  // The API returns RFC3339 timestamps; render them in the reader's locale.
+  function formatTimestamp(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    return date.toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
   }
 
   function formatRetentionDuration(seconds) {
@@ -370,17 +442,94 @@
   function initProgressCircle() {
     el.progressBar.setAttribute('stroke-dasharray', String(CIRCLE_CIRCUMFERENCE));
     el.progressBar.setAttribute('stroke-dashoffset', String(CIRCLE_CIRCUMFERENCE));
-    el.progressBar.classList.remove('completed');
+    el.progressBar.classList.remove('completed', 'processing');
+    el.progressCircle.classList.remove('processing');
+    el.progressCircle.setAttribute('aria-valuenow', '0');
+    el.progressCircle.setAttribute('aria-valuetext', '0%');
     el.progressText.textContent = '0%';
     el.speedInfo.textContent = '0 KB/s';
+    el.progressStatus.classList.add('hidden');
+    el.progressStatus.textContent = '';
+    el.speedRow.classList.remove('hidden');
+    el.cancelUploadButton.classList.remove('hidden');
+    el.cancelUploadButton.disabled = false;
+    el.cancelUploadButton.textContent = t('cancelUpload');
+    el.retryUploadButton.classList.add('hidden');
+    el.retryUploadButton.disabled = false;
+    el.retryUploadButton.textContent = t('retryUpload');
+    clearRetryTimer();
   }
 
   function updateProgress(percent) {
     const progress = Math.min(100, Math.max(0, percent));
     const dashOffset = CIRCLE_CIRCUMFERENCE - (CIRCLE_CIRCUMFERENCE * progress) / 100;
     el.progressBar.setAttribute('stroke-dashoffset', String(dashOffset));
-    el.progressText.textContent = `${Math.round(progress)}%`;
+    const rounded = Math.round(progress);
+    el.progressText.textContent = `${rounded}%`;
+    el.progressCircle.setAttribute('aria-valuenow', String(rounded));
+    if (state.phase !== 'processing') {
+      el.progressCircle.setAttribute('aria-valuetext', `${rounded}%`);
+    }
     el.progressBar.classList.toggle('completed', progress >= 100);
+  }
+
+  function setUploadPhase(phase) {
+    state.phase = phase;
+    const processing = phase === 'processing';
+    el.progressBar.classList.toggle('processing', processing);
+    el.progressCircle.classList.toggle('processing', processing);
+    if (processing) {
+      updateProgress(100);
+      el.progressCircle.setAttribute('aria-valuetext', t('processingUpload'));
+      el.progressStatus.textContent = t('processingUpload');
+      el.progressStatus.classList.remove('hidden');
+      el.speedRow.classList.add('hidden');
+      el.cancelUploadButton.classList.add('hidden');
+      el.cancelUploadButton.disabled = true;
+      el.cancelUploadButton.textContent = t('cancelUpload');
+      el.retryUploadButton.classList.add('hidden');
+      return;
+    }
+    if (phase === 'uploading') {
+      el.progressStatus.classList.add('hidden');
+      el.speedRow.classList.remove('hidden');
+      el.cancelUploadButton.classList.remove('hidden');
+      el.cancelUploadButton.disabled = false;
+      el.cancelUploadButton.textContent = t('cancelUpload');
+      el.retryUploadButton.classList.add('hidden');
+    }
+  }
+
+  function clearRetryTimer() {
+    if (state.retryTimer) {
+      clearInterval(state.retryTimer);
+      state.retryTimer = null;
+    }
+  }
+
+  function showRetryButton(waitSeconds) {
+    el.retryUploadButton.classList.remove('hidden');
+    el.retryUploadButton.disabled = false;
+    el.retryUploadButton.textContent = t('retryUpload');
+    el.cancelUploadButton.classList.remove('hidden');
+    el.cancelUploadButton.disabled = false;
+    el.cancelUploadButton.textContent = t('discardUpload');
+    clearRetryTimer();
+    const seconds = Math.max(0, Math.min(10, Math.round(Number(waitSeconds) || 0)));
+    if (seconds === 0) return;
+    el.retryUploadButton.disabled = true;
+    let remaining = seconds;
+    el.retryUploadButton.textContent = t('retryIn', { seconds: remaining });
+    state.retryTimer = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearRetryTimer();
+        el.retryUploadButton.disabled = false;
+        el.retryUploadButton.textContent = t('retryUpload');
+        return;
+      }
+      el.retryUploadButton.textContent = t('retryIn', { seconds: remaining });
+    }, 1000);
   }
 
   async function fetchJSON(url) {
@@ -452,7 +601,7 @@
       /* localStorage may be unavailable */
     }
     state.isAuthenticated = true;
-    showSection(el.uploadSection);
+    showSection(el.uploadSection, el.uploadArea);
     showToast(t('termsAccepted'), 'success');
   }
 
@@ -470,6 +619,7 @@
       });
       el.sizeError.classList.remove('hidden');
       showToast(t('fileTooLargeToast'), 'error');
+      syncUploadButton();
       return;
     }
     el.sizeError.classList.add('hidden');
@@ -479,13 +629,17 @@
     el.selectedFileSize.textContent = t('selectedFileSize', { size: formatFileSize(file.size) });
     el.uploadPrompt.classList.add('hidden');
     el.selectedFileContainer.classList.remove('hidden');
+    syncUploadButton();
   }
 
   function resetUI() {
+    clearRetryTimer();
+    state.phase = 'idle';
     state.selectedFile = null;
     state.lastSizeErrorFile = null;
     state.resultVisible = false;
     state.resultFilename = '';
+    state.resultSize = 0;
     state.resultExpiresAt = '';
     state.qrUrl = null;
     state.fileDownloadUrl = null;
@@ -500,40 +654,78 @@
     el.uploadPrompt.classList.remove('hidden');
     el.sizeError.classList.add('hidden');
     el.resultFilename.textContent = '';
+    el.resultSize.textContent = '';
+    el.resultSize.classList.add('hidden');
     el.resultExpiry.textContent = '';
     el.resultExpiry.classList.add('hidden');
     el.qrPanel.classList.add('hidden');
     el.qrImage.removeAttribute('src');
     el.uploadButton.disabled = false;
-    el.uploadButton.textContent = t('startUpload');
+    syncUploadButton();
+    el.deleteButton.disabled = false;
     initProgressCircle();
-    showSection(state.isAuthenticated ? el.uploadSection : el.acceptanceSection);
+    if (state.isAuthenticated) {
+      showSection(el.uploadSection, el.uploadArea);
+    } else {
+      showSection(el.acceptanceSection, el.acceptanceSection);
+    }
   }
 
   function handleUploadClick() {
     if (!state.selectedFile) el.fileInput.click();
   }
 
+  // The label states what the next click does: picking a file while none is
+  // selected, uploading once one is. A disabled button would strand the user.
+  function syncUploadButton() {
+    if (el.uploadButton.disabled) {
+      el.uploadButton.textContent = t('uploading');
+    } else if (state.selectedFile) {
+      el.uploadButton.textContent = t('startUpload');
+    } else {
+      el.uploadButton.textContent = t('chooseFile');
+    }
+  }
+
   function startUpload() {
     if (el.uploadButton.disabled) return;
     if (!state.selectedFile) {
-      showToast(t('selectFileFirst'), 'error');
+      el.fileInput.click();
       return;
     }
     el.uploadButton.disabled = true;
-    el.uploadButton.textContent = t('uploading');
+    syncUploadButton();
     initProgressCircle();
-    showSection(el.progressContainer);
+    showSection(el.progressContainer, el.progressCircle);
     uploadFile(state.selectedFile);
   }
 
   function cancelUpload() {
     const xhr = state.xhr;
-    if (!xhr) return;
+    if (!xhr) {
+      // No request in flight: the button abandons a failed upload instead.
+      resetUI();
+      showToast(t('fileRemoved'), 'info');
+      return;
+    }
     state.xhr = null;
+    state.phase = 'idle';
     xhr.abort();
     resetUI();
     showToast(t('uploadAborted'), 'info');
+  }
+
+  function retryUpload() {
+    if (el.retryUploadButton.disabled) return;
+    if (!state.selectedFile) {
+      resetUI();
+      showToast(t('selectFileFirst'), 'error');
+      return;
+    }
+    clearRetryTimer();
+    initProgressCircle();
+    setUploadPhase('uploading');
+    uploadFile(state.selectedFile);
   }
 
   function uploadFile(file) {
@@ -541,6 +733,7 @@
     formData.append('file', file);
     const xhr = new XMLHttpRequest();
     state.xhr = xhr;
+    state.phase = 'uploading';
     state.uploadStartTime = Date.now();
     xhr.open('POST', UPLOAD_ENDPOINT, true);
     xhr.timeout = state.uploadTimeoutMs;
@@ -555,29 +748,51 @@
       }
     });
 
+    // The request body is fully sent here; the server still has to hash,
+    // store and register the blob before answering, which can take a while
+    // for large files or object storage backends.
+    xhr.upload.addEventListener('load', () => {
+      if (state.xhr !== xhr) return;
+      setUploadPhase('processing');
+    });
+
     xhr.addEventListener('load', () => {
-      if (state.xhr === xhr) state.xhr = null;
+      if (state.xhr !== xhr) return;
+      state.xhr = null;
       el.uploadButton.disabled = false;
-      el.uploadButton.textContent = t('startUpload');
+      syncUploadButton();
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           handleUploadSuccess(JSON.parse(xhr.responseText));
         } catch (err) {
           handleUploadError(new Error(t('responseFormatError')));
         }
-      } else {
-        let message = t('uploadFailedStatus', { status: xhr.status });
-        try {
-          const data = JSON.parse(xhr.responseText);
-          if (data.message || data.error) message = data.message || data.error;
-        } catch (err) { /* non-JSON error */ }
-        handleUploadError(new Error(message));
+        return;
       }
+      // API error messages are English-only, so the UI renders its own text.
+      if (xhr.status === 413) {
+        // The cached limit may be stale after a runtime settings change.
+        loadConfig(false);
+        handleUploadError(new Error(fileTooLargeMessage()), { retry: true });
+        return;
+      }
+      if (xhr.status === 408) {
+        handleUploadError(new Error(t('uploadTimeout')), { retry: true });
+        return;
+      }
+      if (xhr.status === 503) {
+        handleUploadError(new Error(t('serverBusy')), { retry: true, retryAfter: retryAfterSeconds(xhr) });
+        return;
+      }
+      handleUploadError(new Error(httpErrorMessage(xhr.status)));
     });
 
     xhr.addEventListener('error', () => {
-      if (state.xhr === xhr) state.xhr = null;
-      handleUploadError(new Error(t('networkError')));
+      if (state.xhr !== xhr) return;
+      state.xhr = null;
+      // A rejected concurrent upload closes the connection before the body is
+      // read, so the browser reports a network error instead of the 503.
+      handleUploadError(new Error(t('uploadInterrupted')), { retry: true });
     });
 
     xhr.addEventListener('abort', () => {
@@ -587,16 +802,24 @@
     });
 
     xhr.addEventListener('timeout', () => {
-      if (state.xhr === xhr) state.xhr = null;
-      handleUploadError(new Error(t('uploadTimeout')));
+      if (state.xhr !== xhr) return;
+      state.xhr = null;
+      handleUploadError(new Error(t('uploadTimeout')), { retry: true });
     });
 
     try {
       xhr.send(formData);
     } catch (err) {
       if (state.xhr === xhr) state.xhr = null;
-      handleUploadError(new Error(t('uploadFailed')));
+      handleUploadError(new Error(t('uploadFailed')), { retry: true });
     }
+  }
+
+  function retryAfterSeconds(xhr) {
+    const raw = xhr.getResponseHeader('Retry-After');
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value <= 0) return 1;
+    return Math.min(10, Math.ceil(value));
   }
 
   function handleUploadSuccess(data) {
@@ -608,6 +831,7 @@
     state.fileDeleteUrl = makeUrlAbsolute(data.delete_url || data.url);
     state.resultVisible = true;
     state.resultFilename = data.filepath || '';
+    state.resultSize = Number(data.size) || 0;
     state.resultExpiresAt = data.expires_at || '';
     let qrURL = '';
     if (data.qr_url) {
@@ -626,23 +850,46 @@
     el.resultFilename.textContent = t('resultFile', {
       name: state.resultFilename || t('uploadedFile'),
     });
+    if (state.resultSize > 0) {
+      el.resultSize.textContent = t('selectedFileSize', { size: formatFileSize(state.resultSize) });
+      el.resultSize.classList.remove('hidden');
+    } else {
+      el.resultSize.classList.add('hidden');
+    }
     if (state.resultExpiresAt) {
-      el.resultExpiry.textContent = t('linkExpiresAt', { expires: state.resultExpiresAt });
+      el.resultExpiry.textContent = t('linkExpiresAt', { expires: formatTimestamp(state.resultExpiresAt) });
       el.resultExpiry.classList.remove('hidden');
     } else {
       el.resultExpiry.classList.add('hidden');
     }
     el.deleteButton.classList.toggle('hidden', !data.delete_url);
     state.selectedFile = null;
-    showSection(el.resultContainer);
+    state.phase = 'done';
+    clearRetryTimer();
+    showSection(el.resultContainer, el.resultFilename);
     showToast(t('uploadSuccess'), 'success');
   }
 
-  function handleUploadError(error) {
+  function handleUploadError(error, options) {
+    const retry = Boolean(options && options.retry);
     el.uploadButton.disabled = false;
-    el.uploadButton.textContent = t('startUpload');
+    syncUploadButton();
     showToast(error.message || t('uploadFailed'), 'error');
-    resetUI();
+    if (!retry || !state.selectedFile) {
+      resetUI();
+      return;
+    }
+    // Keep the selected file so the user can retry the same upload.
+    state.phase = 'failed';
+    clearRetryTimer();
+    el.progressCircle.classList.remove('processing');
+    el.progressBar.classList.remove('processing', 'completed');
+    el.progressCircle.setAttribute('aria-valuetext', error.message || t('uploadFailed'));
+    showSection(el.progressContainer, el.progressCircle);
+    el.progressStatus.textContent = error.message || t('uploadFailed');
+    el.progressStatus.classList.remove('hidden');
+    el.speedRow.classList.add('hidden');
+    showRetryButton(options && options.retryAfter);
   }
 
   function downloadFile() {
@@ -693,28 +940,48 @@
     showToast(ok ? t('linkCopied') : t('copyFailed'), ok ? 'success' : 'error');
   }
 
+  function showDeleteDialog() {
+    if (!el.deleteDialog || typeof el.deleteDialog.showModal !== 'function') {
+      return Promise.resolve(window.confirm(t('deleteConfirm')));
+    }
+    el.deleteDialog.showModal();
+    el.deleteDialogCancel.focus();
+    return new Promise((resolve) => {
+      state.dialogResolver = resolve;
+    });
+  }
+
+  function closeDeleteDialog(confirmed) {
+    const resolve = state.dialogResolver;
+    state.dialogResolver = null;
+    if (el.deleteDialog && el.deleteDialog.open) el.deleteDialog.close();
+    if (resolve) resolve(confirmed);
+  }
+
   async function deleteFile() {
     if (!state.fileDeleteUrl) {
       showToast(t('noDeleteUrl'), 'error');
       return;
     }
-    if (!window.confirm(t('deleteConfirm'))) return;
+    const confirmed = await showDeleteDialog();
+    if (!confirmed) {
+      el.deleteButton.focus({ preventScroll: true });
+      return;
+    }
+    el.deleteButton.disabled = true;
     try {
       const response = await fetch(state.fileDeleteUrl, { method: 'DELETE', headers: { Accept: 'application/json' } });
-      let data = {};
-      try {
-        data = await response.json();
-      } catch (err) {
-        data = {};
+      if (response.ok) {
+        showToast(t('deleteSuccess'), 'success');
+        resetUI();
+        return;
       }
-      if (!response.ok) {
-        throw new Error(data.message || data.error || t('deleteFailedStatus', { status: response.status }));
-      }
-      showToast(data.message || t('deleteSuccess'), 'success');
-      resetUI();
+      showToast(httpErrorMessage(response.status), 'error');
     } catch (err) {
-      showToast(t('deleteFailed', { message: err.message }), 'error');
+      showToast(t('networkError'), 'error');
     }
+    el.deleteButton.disabled = false;
+    el.deleteButton.focus({ preventScroll: true });
   }
 
   async function handleDrop(event) {
@@ -767,6 +1034,7 @@
     el.uploadArea.addEventListener('drop', handleDrop);
     el.uploadButton.addEventListener('click', startUpload);
     el.cancelUploadButton.addEventListener('click', cancelUpload);
+    el.retryUploadButton.addEventListener('click', retryUpload);
     el.downloadButton.addEventListener('click', downloadFile);
     el.copyLinkButton.addEventListener('click', copyLink);
     el.deleteButton.addEventListener('click', deleteFile);
@@ -777,6 +1045,21 @@
     });
     el.backToHomeButton.addEventListener('click', resetUI);
     el.qrImage.addEventListener('error', () => el.qrPanel.classList.add('hidden'));
+    if (el.deleteDialog) {
+      el.deleteDialogCancel.addEventListener('click', () => closeDeleteDialog(false));
+      el.deleteDialogConfirm.addEventListener('click', () => closeDeleteDialog(true));
+      el.deleteDialog.addEventListener('cancel', (event) => {
+        event.preventDefault();
+        closeDeleteDialog(false);
+      });
+      el.deleteDialog.addEventListener('click', (event) => {
+        if (event.target !== el.deleteDialog) return;
+        const rect = el.deleteDialog.getBoundingClientRect();
+        const inside = event.clientX >= rect.left && event.clientX <= rect.right &&
+          event.clientY >= rect.top && event.clientY <= rect.bottom;
+        if (!inside) closeDeleteDialog(false);
+      });
+    }
     document.addEventListener('visibilitychange', retryConfigIfNeeded);
     window.addEventListener('online', retryConfigAfterReconnect);
     window.addEventListener('beforeunload', (event) => {
