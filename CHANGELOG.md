@@ -4,7 +4,10 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [5.0.0] - 2026-12-17
+
+Initial rewrite release of XTemp File Hub, a fork of
+[anonsaber/xtemp](https://github.com/anonsaber/xtemp) rewritten from scratch.
 
 ### Added
 
@@ -25,3 +28,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Downloads are served as `application/octet-stream` with attachment disposition and `nosniff`; generated links always use the XTemp domain.
 - Multipart POST uploads consume the complete request body before returning a response; stalled trailing bodies are aborted with `408`.
 - Presigned URL lifetimes are capped by share expiry, and issued URL expiry is recorded to prevent premature blob reclamation.
+
+[5.0.0]: https://github.com/moechs/xtemp/releases/tag/v5.0.0
