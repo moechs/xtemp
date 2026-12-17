@@ -1,0 +1,10 @@
+/bin/
+/dist/
+/store/
+/db/
+/coverage.out
+coverage.html
+*.db
+*.db-shm
+*.db-wal
+.env

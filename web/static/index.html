@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title data-i18n="pageTitle">XTemp File Hub</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main class="page-wrapper">
+    <header class="page-header">
+      <h1 data-i18n="pageTitle">XTemp File Hub</h1>
+      <div class="language-switch" role="group" data-i18n-aria-label="languageLabel" aria-label="Language">
+        <button type="button" class="lang-btn" data-lang="en">English</button>
+        <button type="button" class="lang-btn" data-lang="zh">中文</button>
+      </div>
+    </header>
+
+    <section class="card section-visible" id="acceptanceSection">
+      <h2 class="section-title" data-i18n="termsTitle">Terms of Service Acceptance</h2>
+      <div class="terms">
+        <p class="terms-intro" data-i18n="termsIntro">Important Notice:</p>
+        <p class="terms-item" data-i18n="termsPublic">1. This file-sharing service is a public platform. Anyone with the link can access your data.</p>
+        <p class="terms-item"><span>2. </span><span id="retentionPolicyMessage" data-i18n="retentionDefault">Uploaded files are retained according to the server policy.</span></p>
+        <p class="terms-item" data-i18n="termsDelete">3. You can delete your uploaded file at any time using a DELETE request or the delete button.</p>
+        <p class="terms-hint" data-i18n="termsAgreeHint">By clicking the button below, you agree to these terms.</p>
+      </div>
+      <button class="btn btn-warning" id="confirmAcceptanceBtn" type="button" data-i18n="agreeButton">I Understand and Agree</button>
+      <noscript><p class="noscript-note">JavaScript is required to upload files. / 上传文件需要启用 JavaScript。</p></noscript>
+    </section>
+
+    <section class="card hidden" id="uploadSection">
+      <div class="upload-area" id="uploadArea" role="button" tabindex="0" data-i18n-aria-label="uploadAria" aria-label="Select or drop a file to upload">
+        <div class="upload-prompt" id="uploadPrompt">
+          <div class="upload-icon" aria-hidden="true">&#9729;</div>
+          <h2 data-i18n="dropTitle">Drag &amp; Drop File Here or Click to Select</h2>
+          <p id="maxSizeMessage" data-i18n="maxSizeLoading">All file types supported. Max size: loading...</p>
+          <div class="command-line">
+            <div class="command-title" data-i18n="commandTitle">Command Line Interface</div>
+            <div class="command-item">
+              <p class="command-desc" data-i18n="curlOnceDesc">Upload once: the link becomes invalid after the first download.</p>
+              <pre id="curlCommand1" class="curl-command"></pre>
+            </div>
+            <div class="command-item">
+              <p class="command-desc" data-i18n="curlKeepDesc">Keep for one day: uploads are kept for about 24 hours (subject to the server retention policy).</p>
+              <pre id="curlCommand2" class="curl-command" data-endpoint="/upload/"></pre>
+            </div>
+          </div>
+        </div>
+        <div class="selected-file hidden" id="selectedFileContainer">
+          <div class="file-name" id="selectedFileName"></div>
+          <div class="file-size" id="selectedFileSize"></div>
+          <button class="btn btn-danger-outline" id="removeFileBtn" type="button" data-i18n="removeFile">Remove File</button>
+        </div>
+        <input type="file" id="fileInput" class="hidden-input">
+      </div>
+      <div class="error-box hidden" id="sizeError" role="alert"></div>
+      <button id="uploadButton" class="btn btn-primary btn-upload" type="button" data-i18n="startUpload">Start Upload</button>
+    </section>
+
+    <section class="card hidden" id="progressContainer">
+      <div class="progress-circle">
+        <svg viewBox="0 0 200 200" aria-hidden="true">
+          <circle cx="100" cy="100" r="94" class="progress-background"></circle>
+          <circle cx="100" cy="100" r="94" class="progress-bar" id="progressBar"></circle>
+        </svg>
+        <div class="progress-text" id="progressText">0%</div>
+      </div>
+      <div class="progress-info"><span data-i18n="transferSpeed">Transfer Speed:</span> <span class="speed-info" id="speedInfo">0 KB/s</span></div>
+      <button id="cancelUploadButton" class="btn btn-danger-outline btn-upload" type="button" data-i18n="cancelUpload">Cancel Upload</button>
+    </section>
+
+    <section class="card hidden" id="resultContainer">
+      <div class="filename" id="resultFilename"></div>
+      <p class="result-meta hidden" id="resultExpiry"></p>
+      <div class="result-qr hidden" id="qrPanel">
+        <img id="qrImage" class="qr-image" alt="QR code" data-i18n-alt="qrAlt" width="176" height="176">
+        <div class="qr-caption" data-i18n="qrCaption">Scan to download</div>
+      </div>
+      <div class="action-buttons">
+        <button id="downloadButton" class="btn btn-success" type="button" data-i18n="downloadButton">Download File</button>
+        <button id="copyLinkButton" class="btn btn-primary" type="button" data-i18n="copyLinkButton">Copy Link</button>
+        <button id="deleteButton" class="btn btn-danger" type="button" data-i18n="deleteButton">Delete File</button>
+      </div>
+      <button id="backToHomeButton" class="btn btn-primary btn-upload" type="button" data-i18n="backToHomeButton">Return to Home</button>
+    </section>
+
+    <footer>
+      <p>
+        <span>&copy; <span id="serverYear"></span> XTemp File Hub | <span data-i18n="footerTagline">Efficient file transfer &amp; sharing</span></span>
+        <a class="github-link" href="https://github.com/moechs/xtemp" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub">
+          <img class="github-icon" src="/static/github.svg" alt="GitHub" width="18" height="18">
+        </a>
+      </p>
+    </footer>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
