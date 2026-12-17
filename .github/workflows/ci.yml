@@ -1,0 +1,393 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: "ci-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}"
+  cancel-in-progress: false
+
+env:
+  # Optional repository/environment Actions variable: set IMAGE_NAME to pin a
+  # fixed image reference instead of deriving <DockerHubUsername>/<repo>.
+  IMAGE_NAME: ${{ vars.IMAGE_NAME }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ['1.26.0', '1.27.5']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ matrix.go-version }}
+
+      - name: Check formatting
+        run: |
+          set -euo pipefail
+          files="$(gofmt -l cmd internal web)"
+          if [ -n "$files" ]; then
+            echo "::error::gofmt required for: $files"
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          version="dev-${GITHUB_SHA::7}"
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME}"
+          fi
+          build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags="-s -w -X github.com/moechs/xtemp/internal/version.Version=${version} -X github.com/moechs/xtemp/internal/version.Commit=${GITHUB_SHA::7} -X github.com/moechs/xtemp/internal/version.BuildDate=${build_date}" \
+            -o bin/xtemp ./cmd/xtemp
+
+  database-integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: xtemp
+          MYSQL_USER: xtemp
+          MYSQL_PASSWORD: xtemppass
+          MYSQL_ROOT_PASSWORD: rootpass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u$MYSQL_USER -p$MYSQL_PASSWORD --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: xtemp
+          POSTGRES_USER: xtemp
+          POSTGRES_PASSWORD: xtemppass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U xtemp -d xtemp"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: '1.27.5'
+
+      - name: Repository contract tests against MySQL and PostgreSQL
+        env:
+          XTEMP_TEST_REQUIRE_EXTERNAL: "1"
+          XTEMP_TEST_MYSQL_DSN: "xtemp:xtemppass@tcp(127.0.0.1:3306)/xtemp?parseTime=false&charset=utf8mb4"
+          XTEMP_TEST_POSTGRES_DSN: "postgres://xtemp:xtemppass@127.0.0.1:5432/xtemp?sslmode=disable"
+        run: go test -race -count=1 ./internal/repo -run TestExternalDatabases -v
+
+  release-please:
+    name: Release Please
+    needs: [test, database-integration]
+    if: github.event.repository.fork == false && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        id: release
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  docker:
+    name: Build image (linux/${{ matrix.arch }})
+    needs: [test, database-integration, release-please]
+    if: ${{ always() && !cancelled() && needs.test.result == 'success' && needs.database-integration.result == 'success' && (needs.release-please.result == 'success' || needs.release-please.result == 'skipped') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve build metadata
+        id: version
+        env:
+          RELEASE_CREATED: ${{ needs.release-please.outputs.release_created }}
+          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+          REPOSITORY_FORK: ${{ github.event.repository.fork }}
+        run: |
+          set -euo pipefail
+          publish=false
+          if [[ "${RELEASE_CREATED:-}" == "true" ]]; then
+            version="${RELEASE_TAG}"
+            publish=true
+          elif [[ "${GITHUB_EVENT_NAME:-}" == "push" && "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" == v* ]]; then
+            version="${GITHUB_REF_NAME}"
+            publish=true
+          else
+            version="dev-${GITHUB_SHA::7}"
+          fi
+          if [[ "${REPOSITORY_FORK:-}" == "true" ]]; then
+            publish=false
+          fi
+          if [[ "$publish" == "true" && ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::invalid release tag: $version" >&2
+            exit 1
+          fi
+          if [[ -z "$version" ]]; then
+            echo "::error::build version is empty" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'publish=%s\n' "$publish" >> "$GITHUB_OUTPUT"
+          printf 'commit=%s\n' "${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          printf 'build_date=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Resolve repository name
+        id: repo
+        run: |
+          set -euo pipefail
+          repository_name="${GITHUB_REPOSITORY##*/}"
+          repository_name="${repository_name,,}"
+          printf 'repository_name=%s\n' "$repository_name" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve image name
+        id: names
+        if: steps.version.outputs.publish == 'true'
+        env:
+          DOCKERHUB_USERNAME: '${{ secrets.DOCKERHUB_USERNAME }}'
+        run: |
+          set -euo pipefail
+          image_name="$IMAGE_NAME"
+          if [[ -z "$image_name" ]]; then
+            if [[ -z "$DOCKERHUB_USERNAME" ]]; then
+              echo "::error::DOCKERHUB_USERNAME is required when IMAGE_NAME is not set" >&2
+              exit 1
+            fi
+            image_name="${DOCKERHUB_USERNAME}/${{ steps.repo.outputs.repository_name }}"
+          fi
+          printf 'image_name=%s\n' "$image_name" >> "$GITHUB_OUTPUT"
+
+      - name: Login to Docker Hub
+        if: steps.version.outputs.publish == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: '${{ secrets.DOCKERHUB_USERNAME }}'
+          password: '${{ secrets.DOCKERHUB_TOKEN }}'
+
+      - name: Build and push by digest
+        id: build
+        if: steps.version.outputs.publish == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: Dockerfile
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.description=XTemp temporary file sharing service
+            org.opencontainers.image.licenses=MIT
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            COMMIT=${{ steps.version.outputs.commit }}
+            BUILD_DATE=${{ steps.version.outputs.build_date }}
+          platforms: 'linux/${{ matrix.arch }}'
+          outputs: 'type=image,name=${{ steps.names.outputs.image_name }},push-by-digest=true,name-canonical=true,push=true'
+          provenance: false
+          sbom: false
+          cache-from: 'type=gha,scope=${{ steps.repo.outputs.repository_name }}-${{ matrix.arch }}'
+          cache-to: 'type=gha,mode=max,scope=${{ steps.repo.outputs.repository_name }}-${{ matrix.arch }}'
+
+      - name: Build image (validation only)
+        if: steps.version.outputs.publish != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: Dockerfile
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            COMMIT=${{ steps.version.outputs.commit }}
+            BUILD_DATE=${{ steps.version.outputs.build_date }}
+          platforms: 'linux/${{ matrix.arch }}'
+          push: false
+          provenance: false
+          sbom: false
+          cache-from: 'type=gha,scope=${{ steps.repo.outputs.repository_name }}-${{ matrix.arch }}'
+
+      - name: Export digest
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/digests
+          digest='${{ steps.build.outputs.digest }}'
+          if [[ -z "$digest" ]]; then
+            echo "::error::build step produced no digest" >&2
+            exit 1
+          fi
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.version.outputs.publish == 'true'
+        with:
+          name: 'digests-${{ matrix.arch }}'
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  manifest:
+    name: Create multi-arch manifest
+    needs: [release-please, docker]
+    if: ${{ always() && !cancelled() && needs.docker.result == 'success' && github.event.repository.fork == false && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'push' && github.ref_type == 'tag')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve image name
+        env:
+          DOCKERHUB_USERNAME: '${{ secrets.DOCKERHUB_USERNAME }}'
+        run: |
+          set -euo pipefail
+          repository_name="${GITHUB_REPOSITORY##*/}"
+          repository_name="${repository_name,,}"
+          image_name="$IMAGE_NAME"
+          if [[ -z "$image_name" ]]; then
+            if [[ -z "$DOCKERHUB_USERNAME" || -z "$repository_name" ]]; then
+              echo "::error::DOCKERHUB_USERNAME and repository name are required when IMAGE_NAME is not set" >&2
+              exit 1
+            fi
+            image_name="${DOCKERHUB_USERNAME}/${repository_name}"
+          fi
+          printf 'IMAGE_NAME=%s\n' "$image_name" >> "$GITHUB_ENV"
+
+      - name: Resolve release tags
+        id: release
+        env:
+          RELEASE_CREATED: ${{ needs.release-please.outputs.release_created }}
+          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ "${RELEASE_CREATED:-}" == "true" ]]; then
+            tag="${RELEASE_TAG}"
+          elif [[ "${GITHUB_EVENT_NAME:-}" == "push" && "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            echo "::error::no release tag available" >&2
+            exit 1
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::invalid release tag: $tag" >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          release_version="${version%%-*}"
+          major_minor="${release_version%.*}"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'major_minor=%s\n' "$major_minor" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: /tmp/digests
+          pattern: 'digests-*'
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: '${{ secrets.DOCKERHUB_USERNAME }}'
+          password: '${{ secrets.DOCKERHUB_TOKEN }}'
+
+      - name: Create and push manifest
+        working-directory: /tmp/digests
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          MAJOR_MINOR: ${{ steps.release.outputs.major_minor }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${IMAGE_NAME:-}" ]]; then
+            echo "::error::IMAGE_NAME is empty; refusing to create manifest" >&2
+            exit 1
+          fi
+          if [[ -z "${TAG:-}" || -z "${MAJOR_MINOR:-}" ]]; then
+            echo "::error::release tags are empty; refusing to create manifest" >&2
+            exit 1
+          fi
+          tags=("${IMAGE_NAME}:${TAG}" "${IMAGE_NAME}:${MAJOR_MINOR}" "${IMAGE_NAME}:latest")
+          tag_args=()
+          for tag in "${tags[@]}"; do
+            tag_args+=(-t "$tag")
+          done
+          source_args=()
+          shopt -s nullglob
+          for digest in *; do
+            source_args+=("${IMAGE_NAME}@sha256:${digest}")
+          done
+          if [[ ${#source_args[@]} -eq 0 ]]; then
+            echo "::error::no digest artifacts found in $(pwd)" >&2
+            exit 1
+          fi
+          printf 'tags: %s\n' "${tags[*]}"
+          printf 'sources: %s\n' "${source_args[*]}"
+          docker buildx imagetools create "${tag_args[@]}" "${source_args[@]}"
+
+      - name: Verify
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          MAJOR_MINOR: ${{ steps.release.outputs.major_minor }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${IMAGE_NAME:-}" || -z "${TAG:-}" || -z "${MAJOR_MINOR:-}" ]]; then
+            echo "::error::release tags are empty; cannot verify" >&2
+            exit 1
+          fi
+          tags=("${IMAGE_NAME}:${TAG}" "${IMAGE_NAME}:${MAJOR_MINOR}" "${IMAGE_NAME}:latest")
+          printf 'verifying %s tags\n' "${#tags[@]}"
+          for tag in "${tags[@]}"; do
+            docker buildx imagetools inspect "$tag"
+            docker buildx imagetools inspect --raw "$tag" |
+              jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]' > /dev/null
+          done
