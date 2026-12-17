@@ -477,10 +477,11 @@ R2 deployments can use `XTEMP_STORAGE_TYPE=r2` with `XTEMP_R2_ACCOUNT_ID`,
 
 ### Image tags
 
-Images are published for `linux/amd64` and `linux/arm64`. Each release pushes
-three tags to `docker.io/moechs/xtemp`: the full version (`v5.1.0`), the
-`<major>.<minor>` line (`5.1`) and `latest`. Pin a full version in production;
-`latest` moves on every release.
+Images are published for `linux/amd64` and `linux/arm64`. Each stable release
+pushes three tags to `docker.io/moechs/xtemp`: the full version (`5.1.0`), the
+`<major>.<minor>` line (`5.1`) and `latest`; a prerelease pushes only its full
+version. Pin a full version in production; `latest` moves on every stable
+release.
 
 ## Development
 
