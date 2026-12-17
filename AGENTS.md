@@ -29,7 +29,36 @@ and CHANGELOG.md for release history.
 - Upload limits cover size, idle timeout, absolute duration and concurrency; multipart POST consumes the full request body before responding.
 - SQL must work on SQLite, MySQL and PostgreSQL; schema changes update all three migration directories and MySQL migrations must remain idempotent/resumable. Filename matching is exact, including MySQL `utf8mb4_bin`.
 - Runtime `/config/settings` are memory-only and reset on restart. Frontend follows server config instead of hardcoding limits.
+- The web UI never renders server-supplied `message` or `error` text; it maps status codes to its own `MESSAGES` table, which must define the same keys for `en` and `zh`. Tests enforce both rules.
+- The global reset in `web/static/styles.css` clears `margin`, so any `<dialog>` needs its own `margin: auto` to stay centred.
 - Preserve upstream env aliases documented in README; update README.md and ACCEPTANCE.md when HTTP, CLI or environment behavior changes.
 - Dependabot updates Go modules, pinned GitHub Actions and Docker base images weekly with `chore(deps)` commits. Review major updates manually; the Go minimum version remains manual and must stay in sync with `go.mod` and docs.
 - Keep changes minimal; add behavior tests for fixes and behavior changes. Use Conventional Commits in English; do not push commits or tags unless asked.
-- Releases are automated with Release Please from Conventional Commits (`feat` bumps minor, `fix` bumps patch, breaking changes bump major). Merge changes into `main`, review the generated release PR (it updates `CHANGELOG.md`), and merge that PR to create the tag, GitHub Release and Docker image. Do not bump versions, edit released CHANGELOG sections or create release tags by hand.
+
+## Change workflow
+
+Every change reaches `main` through a pull request.
+
+1. Branch from an up-to-date `main` as `<type>/<slug>` (`feat/`, `fix/`, `ci/`,
+   `docs/`, `refactor/`).
+2. Run `make check`, plus `node --check web/static/app.js` after JS edits, before
+   pushing.
+3. Push the branch and open a PR against `main` (`gh pr create --base main
+   --head <branch>`). CI must pass: `test` on the minimum and builder Go versions,
+   `database-integration` against MySQL 8.4 and PostgreSQL 17, and both image
+   builds. A PR touching only README, ACCEPTANCE, CHANGELOG or AGENTS runs no CI,
+   because those paths are in the workflow's `paths-ignore` list.
+4. Squash-merge the PR (`gh pr merge <n> --squash`) and delete the branch. `main`
+   keeps one commit per change, and the PR title becomes the commit subject
+   Release Please parses.
+5. Release Please opens a `chore(main): release X.Y.Z` PR. A maintainer approves
+   its first workflow run and merges it, which creates the tag, the GitHub Release
+   and the multi-arch Docker image.
+
+Releases are automated with Release Please from Conventional Commits (`feat` bumps
+minor, `fix` bumps patch, breaking changes bump major). Review the generated release
+PR (it updates `CHANGELOG.md`). Do not bump versions, edit released CHANGELOG
+sections or create release tags by hand.
+
+Commit messages and PR text are English and describe the change and how it was
+verified.
