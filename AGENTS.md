@@ -64,5 +64,11 @@ PR (it updates `CHANGELOG.md` and `.release-please-manifest.json`). Do not bump
 versions, edit released CHANGELOG sections or create release tags by hand;
 manually pushed tags do not publish images.
 
+Docker image tags are the SemVer without the `v`: a stable release publishes
+`X.Y.Z`, `X.Y` and `latest`, a prerelease only `X.Y.Z-pre`. To republish an
+existing release's image, dispatch the workflow with its release tag
+(`gh workflow run ci.yml -f tag=v5.1.0`); the run checks out that tag, re-runs
+the full test suite and publishes its image tags.
+
 Commit messages and PR text are English and describe the change and how it was
 verified.

@@ -14,6 +14,12 @@ on:
       - "SECURITY.md"
       - ".release-please-manifest.json"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to republish images for (v-prefixed, e.g. v5.1.0); leave empty for a validation build"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -38,6 +44,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Every job checks out the tag input on a manual republish; empty falls back to the event ref.
+          ref: ${{ inputs.tag }}
 
       - name: Resolve Go versions
         id: versions
@@ -65,6 +73,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -129,6 +138,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -177,21 +187,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag }}
 
       - name: Resolve build metadata
         id: version
         env:
           RELEASE_CREATED: ${{ needs.release-please.outputs.release_created }}
           RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+          DISPATCH_TAG: ${{ inputs.tag }}
           REPOSITORY_FORK: ${{ github.event.repository.fork }}
         run: |
           set -euo pipefail
+          commit="$(git rev-parse --short=7 HEAD)"
           publish=false
-          if [[ "${RELEASE_CREATED:-}" == "true" ]]; then
-            version="${RELEASE_TAG}"
+          release_tag="${RELEASE_TAG:-}"
+          release_created="${RELEASE_CREATED:-}"
+          if [[ -n "${DISPATCH_TAG:-}" ]]; then
+            release_tag="${DISPATCH_TAG}"
+            release_created=true
+          fi
+          if [[ "${release_created}" == "true" ]]; then
+            version="${release_tag}"
             publish=true
           else
-            version="dev-${GITHUB_SHA::7}"
+            version="dev-${commit}"
           fi
           if [[ "${REPOSITORY_FORK:-}" == "true" ]]; then
             publish=false
@@ -206,7 +225,7 @@ jobs:
           fi
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
           printf 'publish=%s\n' "$publish" >> "$GITHUB_OUTPUT"
-          printf 'commit=%s\n' "${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          printf 'commit=%s\n' "${commit}" >> "$GITHUB_OUTPUT"
           printf 'build_date=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -304,7 +323,7 @@ jobs:
   manifest:
     name: Create multi-arch manifest
     needs: [release-please, docker]
-    if: ${{ always() && !cancelled() && needs.docker.result == 'success' && github.event.repository.fork == false && needs.release-please.outputs.release_created == 'true' }}
+    if: ${{ always() && !cancelled() && needs.docker.result == 'success' && github.event.repository.fork == false && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -332,13 +351,15 @@ jobs:
       - name: Resolve release tags
         id: release
         env:
-          RELEASE_CREATED: ${{ needs.release-please.outputs.release_created }}
           RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+          DISPATCH_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          if [[ "${RELEASE_CREATED:-}" == "true" ]]; then
-            tag="${RELEASE_TAG}"
-          else
+          tag="${RELEASE_TAG:-}"
+          if [[ -n "${DISPATCH_TAG:-}" ]]; then
+            tag="${DISPATCH_TAG}"
+          fi
+          if [[ -z "$tag" ]]; then
             echo "::error::no release tag available" >&2
             exit 1
           fi
@@ -347,11 +368,15 @@ jobs:
             exit 1
           fi
           version="${tag#v}"
-          release_version="${version%%-*}"
-          major_minor="${release_version%.*}"
-          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          prerelease=false
+          if [[ "$version" == *-* ]]; then
+            prerelease=true
+          fi
+          major_minor="${version%%-*}"
+          major_minor="${major_minor%.*}"
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
           printf 'major_minor=%s\n' "$major_minor" >> "$GITHUB_OUTPUT"
+          printf 'prerelease=%s\n' "$prerelease" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -369,19 +394,24 @@ jobs:
       - name: Create and push manifest
         working-directory: /tmp/digests
         env:
-          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
           MAJOR_MINOR: ${{ steps.release.outputs.major_minor }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
         run: |
           set -euo pipefail
           if [[ -z "${IMAGE_NAME:-}" ]]; then
             echo "::error::IMAGE_NAME is empty; refusing to create manifest" >&2
             exit 1
           fi
-          if [[ -z "${TAG:-}" || -z "${MAJOR_MINOR:-}" ]]; then
+          if [[ -z "${VERSION:-}" || -z "${MAJOR_MINOR:-}" ]]; then
             echo "::error::release tags are empty; refusing to create manifest" >&2
             exit 1
           fi
-          tags=("${IMAGE_NAME}:${TAG}" "${IMAGE_NAME}:${MAJOR_MINOR}" "${IMAGE_NAME}:latest")
+          if [[ "${PRERELEASE:-}" == "true" ]]; then
+            tags=("${IMAGE_NAME}:${VERSION}")
+          else
+            tags=("${IMAGE_NAME}:${VERSION}" "${IMAGE_NAME}:${MAJOR_MINOR}" "${IMAGE_NAME}:latest")
+          fi
           tag_args=()
           for tag in "${tags[@]}"; do
             tag_args+=(-t "$tag")
@@ -401,15 +431,20 @@ jobs:
 
       - name: Verify
         env:
-          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
           MAJOR_MINOR: ${{ steps.release.outputs.major_minor }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
         run: |
           set -euo pipefail
-          if [[ -z "${IMAGE_NAME:-}" || -z "${TAG:-}" || -z "${MAJOR_MINOR:-}" ]]; then
+          if [[ -z "${IMAGE_NAME:-}" || -z "${VERSION:-}" || -z "${MAJOR_MINOR:-}" ]]; then
             echo "::error::release tags are empty; cannot verify" >&2
             exit 1
           fi
-          tags=("${IMAGE_NAME}:${TAG}" "${IMAGE_NAME}:${MAJOR_MINOR}" "${IMAGE_NAME}:latest")
+          if [[ "${PRERELEASE:-}" == "true" ]]; then
+            tags=("${IMAGE_NAME}:${VERSION}")
+          else
+            tags=("${IMAGE_NAME}:${VERSION}" "${IMAGE_NAME}:${MAJOR_MINOR}" "${IMAGE_NAME}:latest")
+          fi
           printf 'verifying %s tags\n' "${#tags[@]}"
           for tag in "${tags[@]}"; do
             docker buildx imagetools inspect "$tag"
