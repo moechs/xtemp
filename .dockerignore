@@ -8,6 +8,8 @@ ACCEPTANCE.md
 LICENSE
 CHANGELOG.md
 AGENTS.md
+CONTRIBUTING.md
+SECURITY.md
 release-please-config.json
 .release-please-manifest.json
 bin/

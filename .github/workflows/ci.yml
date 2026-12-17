@@ -12,6 +12,8 @@ on:
       - "ACCEPTANCE.md"
       - "CHANGELOG.md"
       - "AGENTS.md"
+      - "CONTRIBUTING.md"
+      - "SECURITY.md"
   workflow_dispatch:
 
 permissions:

@@ -12,14 +12,19 @@ XTEMP_PORT=5800 XTEMP_STORAGE_PATH="$DATA" XTEMP_DB_PATH="$DATA/xtemp.db" \
 
 ## A. One-time upload (default path)
 
-1. `printf 'hello-once' > once.txt && curl -sS -T once.txt "$BASE"` returns a qurl-style summary with expiry, download commands, QR Code URL and leading/trailing blank lines, or JSON with `download_mode=once` and `qr_url`.
-2. `curl -sS -o out.txt "$URL"` returns `200` and matches `once.txt`.
+1. `printf 'hello-once' > once.txt && curl -sS -T once.txt "$BASE"` returns a plain-text summary with expiry, download commands, QR Code URL and leading/trailing blank lines, or JSON with `download_mode=once` and `qr_url`.
+2. Capture the share URL and download it:
+   ```sh
+   URL=$(curl -sS -H 'Accept: application/json' -T once.txt "$BASE" \
+     | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+   curl -sS -o out.txt "$URL"   # 200, matches once.txt
+   ```
 3. A second `curl -sS -o /dev/null -w '%{http_code}' "$URL"` returns `404`.
 4. Database audit row has `delete_reason=downloaded`, `download_count=1`, upload IP and delete IP.
 
 ## B. Keep upload (repeatable)
 
-1. `printf 'hello-keep' > keep.txt && curl -sS -T keep.txt "$BASE/upload/"` returns download commands, QR Code URL, a `Delete:` block with `curl -f -X DELETE` and an `Expires on` line with timezone offset.
+1. `printf 'hello-keep' > keep.txt && curl -sS -T keep.txt "$BASE/upload/"` returns download commands, QR Code URL, a `Delete:` block with `curl -f -X DELETE` and an `Expires on` line with timezone offset. Capture the URL the same way as A.2 with `-T keep.txt "$BASE/upload/"`.
 2. Download twice: both return `200` with identical content.
 3. `Range: bytes=0-4` returns `206` with `Content-Range`; `If-None-Match` with the ETag returns `304`.
 4. `DELETE "$URL"` returns `200`; subsequent download and delete return `404`.
@@ -70,8 +75,14 @@ XTEMP_PORT=5800 XTEMP_STORAGE_PATH="$DATA" XTEMP_DB_PATH="$DATA/xtemp.db" \
 ## I. Health and web UI
 
 1. `GET /healthz` returns `200`; `GET /readyz` returns `200` when DB and storage are available and `503` otherwise.
-2. `GET /` serves the embedded UI with `CSP` without `unsafe-inline`; `/static/app.js` and `/static/styles.css` load.
-3. Browser flow: accept terms, upload (keep mode), copy link, download, delete, view expiry.
+2. `GET /` serves the embedded UI with a `CSP` that has no `unsafe-inline`; `/static/app.js`, `/static/styles.css` and `/static/github.svg` load. Every response carries `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`.
+3. Browser flow: accept terms, drop or pick a file, watch the progress ring move through transfer, server-side processing and completion, then copy the link, download, delete and view the expiry time.
+4. The result view shows the filename, the uploaded size and the expiry time formatted for the interface language.
+5. The upload button reads **Choose File** before a file is selected and **Start Upload** afterwards; clicking it with no selection opens the file picker instead of showing an error.
+6. Switch the header language between English and Chinese; labels, toasts, error messages and dates change, and the choice survives a reload.
+7. Deleting asks for confirmation in a dialog, which closes on Escape or a backdrop click; after cancelling, focus returns to the delete button.
+8. With `XTEMP_MAX_CONCURRENT_UPLOADS=1`, start one upload and hold it open, then upload a second file in another tab: the second reports a busy message with a retry button that counts down from `Retry-After`, and retrying after the first finishes succeeds. No retry happens automatically.
+9. Upload a file larger than `XTEMP_MAX_UPLOAD_SIZE` from the browser: the error names the limit in the interface language and offers a retry.
 
 ## J. CLI, version and audit
 
