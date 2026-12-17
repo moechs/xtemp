@@ -7,7 +7,7 @@ and CHANGELOG.md for release history.
 
 ## Toolchain and commands
 
-- Minimum Go version: 1.26.0; Docker builds use Go 1.27.5; CI tests both plus MySQL 8.4 and PostgreSQL 17.
+- Minimum Go version is read from `go.mod` (currently 1.26.0); Docker builds use the `golang` image tag in `Dockerfile` (currently 1.27.5); CI tests both plus MySQL 8.4 and PostgreSQL 17.
 - Run `make check` before finishing; run `make test-external` only against disposable databases; run `node --check web/static/app.js` after JS edits.
 - Never commit `bin/`, `dist/`, `store/`, `db/`, coverage output or `.env`.
 - `make help` lists build, run, release and container targets.
