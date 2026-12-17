@@ -2,6 +2,7 @@ package web
 
 import (
 	"io/fs"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -120,5 +121,122 @@ func TestUploadProgressControlsAndKeyboardGuard(t *testing.T) {
 	}
 	if !strings.Contains(string(js), "upload_max_duration_seconds") || !strings.Contains(string(js), "state.xhr !== xhr") {
 		t.Fatal("upload timeout must follow server configuration and abort must ignore reset-triggered aborts")
+	}
+}
+
+func TestWebUploadFeedbackAndAccessibility(t *testing.T) {
+	jsBytes, _ := fs.ReadFile(FS(), "app.js")
+	htmlBytes, _ := fs.ReadFile(FS(), "index.html")
+	cssBytes, _ := fs.ReadFile(FS(), "styles.css")
+	js := string(jsBytes)
+	html := string(htmlBytes)
+	css := string(cssBytes)
+
+	if !strings.Contains(html, `role="progressbar"`) || !strings.Contains(html, `aria-valuenow="0"`) ||
+		!strings.Contains(html, `aria-valuemax="100"`) {
+		t.Fatal("progress ring must expose progressbar semantics")
+	}
+	if !strings.Contains(js, "setAttribute('aria-valuenow'") || !strings.Contains(js, "aria-valuetext") {
+		t.Fatal("progress updates must keep aria-valuenow and aria-valuetext in sync")
+	}
+	if !strings.Contains(js, "xhr.upload.addEventListener('load'") || !strings.Contains(js, "processingUpload") {
+		t.Fatal("upload progress must switch to a server-processing state once the body is sent")
+	}
+	if !strings.Contains(js, "Retry-After") || !strings.Contains(js, "retryUpload") {
+		t.Fatal("concurrent upload rejection must offer a manual retry using Retry-After")
+	}
+	if strings.Contains(js, "setTimeout(() => uploadFile") {
+		t.Fatal("upload retries must be user-triggered, never automatic")
+	}
+	if !strings.Contains(js, "el.deleteDialog.showModal()") {
+		t.Fatal("delete confirmation must use the in-page dialog")
+	}
+	if !strings.Contains(html, `id="deleteDialog"`) || !strings.Contains(html, `aria-labelledby="deleteDialogTitle"`) {
+		t.Fatal("delete confirmation dialog must exist with an accessible name")
+	}
+	if !strings.Contains(js, "showModal") || !strings.Contains(js, "focus({ preventScroll: true })") {
+		t.Fatal("dialog must be modal and section switches must hand focus over")
+	}
+	if !strings.Contains(css, ".confirm-dialog") || !strings.Contains(css, ".progress-circle.processing") {
+		t.Fatal("dialog and processing state need styles")
+	}
+}
+
+func TestUploadButtonPromptsForFileSelection(t *testing.T) {
+	js, _ := fs.ReadFile(FS(), "app.js")
+	html, _ := fs.ReadFile(FS(), "index.html")
+	if !strings.Contains(string(html), `data-i18n="chooseFile"`) {
+		t.Fatal("upload button must advertise file selection before a file is chosen")
+	}
+	for _, key := range []string{"chooseFile", "startUpload"} {
+		if !strings.Contains(string(js), key+":") {
+			t.Fatalf("missing i18n key %q", key)
+		}
+	}
+	if !strings.Contains(string(js), "function syncUploadButton()") || !strings.Contains(string(js), "el.fileInput.click()") {
+		t.Fatal("upload button label must follow the selection state and open the picker when nothing is chosen")
+	}
+}
+
+func TestLocalizedMessagesCoverBothLocales(t *testing.T) {
+	js, _ := fs.ReadFile(FS(), "app.js")
+	src := string(js)
+	start := strings.Index(src, "const MESSAGES = {")
+	end := strings.Index(src, "const FILE_SIZE_UNITS")
+	if start < 0 || end < start {
+		t.Fatal("app.js must define the MESSAGES table before FILE_SIZE_UNITS")
+	}
+	block := src[start:end]
+	enStart := strings.Index(block, "en: {")
+	zhStart := strings.Index(block, "zh: {")
+	if enStart < 0 || zhStart < enStart {
+		t.Fatal("MESSAGES must declare the en and zh tables")
+	}
+	keyPattern := regexp.MustCompile(`(?m)^\s{6}(\w+):`)
+	collect := func(part string) map[string]bool {
+		keys := make(map[string]bool)
+		for _, m := range keyPattern.FindAllStringSubmatch(part, -1) {
+			keys[m[1]] = true
+		}
+		return keys
+	}
+	en := collect(block[enStart:zhStart])
+	zh := collect(block[zhStart:])
+	for key := range en {
+		if !zh[key] {
+			t.Fatalf("message %q is missing from the zh table", key)
+		}
+	}
+	for key := range zh {
+		if !en[key] {
+			t.Fatalf("message %q is missing from the en table", key)
+		}
+	}
+}
+
+func TestUserFacingStatusTextIsLocalized(t *testing.T) {
+	js, _ := fs.ReadFile(FS(), "app.js")
+	src := string(js)
+	if strings.Contains(src, "data.message ||") || strings.Contains(src, "data.error ||") {
+		t.Fatal("user-facing messages must come from the i18n table, not the English API payload")
+	}
+	for _, key := range []string{"httpStatusError", "networkError", "fileNotFound"} {
+		if strings.Count(src, key+":") != 2 {
+			t.Fatalf("message %q must be defined for both locales", key)
+		}
+	}
+	if !strings.Contains(src, "toLocaleString(") {
+		t.Fatal("timestamps from the API must be rendered in the reader's locale")
+	}
+}
+
+func TestResultViewShowsFileSize(t *testing.T) {
+	js, _ := fs.ReadFile(FS(), "app.js")
+	html, _ := fs.ReadFile(FS(), "index.html")
+	if !strings.Contains(string(html), `id="resultSize"`) {
+		t.Fatal("result view must render the uploaded file size")
+	}
+	if !strings.Contains(string(js), "data.size") || !strings.Contains(string(js), "state.resultSize") {
+		t.Fatal("app.js must read the upload response size and keep it for locale switches")
 	}
 }
